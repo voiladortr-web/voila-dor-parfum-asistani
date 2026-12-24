@@ -1,0 +1,11 @@
+{
+  "name": "voila-dor-parfum-asistani",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^10.7.13"
+  },
+  "type": "module"
+}

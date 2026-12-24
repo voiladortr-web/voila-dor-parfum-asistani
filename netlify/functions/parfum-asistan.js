@@ -1,3 +1,5 @@
+import { yetkiliMi, sinirKontrol } from '../../lib/guvenlik.js';
+
 // ============================================================
 //  Voilà D'or – Parfüm Asistanı  |  Netlify Serverless Function
 //  Bu dosyayı netlify/functions/parfum-asistan.js olarak deploy edin
@@ -479,23 +481,11 @@ function kendiUrunBul(mesaj) {
   return null;
 }
 
-// ── Basit Rate Limiter ─────────────────────────────────────
-const rateLimitStore = {};
-const MAKS_ISTEK_SAAT = 60;
-const PENCERE_MS = 60 * 60 * 1000; // 1 saat
-
-function rateLimitKontrol(ip) {
-  const simdi = Date.now();
-  if (!rateLimitStore[ip] || simdi > rateLimitStore[ip].resetTime) {
-    rateLimitStore[ip] = { count: 0, resetTime: simdi + PENCERE_MS };
-  }
-  if (rateLimitStore[ip].count >= MAKS_ISTEK_SAAT) return false;
-  rateLimitStore[ip].count++;
-  return true;
-}
+const MAKS_MESAJ = 500;
+const MAKS_GECMIS = 2000;
 
 // ── Handler ────────────────────────────────────────────────
-exports.handler = async (event) => {
+async function isle(event) {
   // İzin verilen Shopify domain'i — ENV'den alınır
   const izinliOrigin = process.env.SHOPIFY_DOMAIN || '*';
 
@@ -515,20 +505,9 @@ exports.handler = async (event) => {
     return { statusCode: 405, headers, body: JSON.stringify({ error: 'Method not allowed' }) };
   }
 
-  // Gizli token kontrolü (kaba bot koruması)
-  const clientSecret = event.headers['x-api-secret'];
-  if (!process.env.API_SECRET || clientSecret !== process.env.API_SECRET) {
+  // İstek mağazadan mı geliyor (Shopify imzası)
+  if (!yetkiliMi(event)) {
     return { statusCode: 401, headers, body: JSON.stringify({ error: 'Yetkisiz erişim.' }) };
-  }
-
-  // Rate limiting
-  const ip = (event.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
-  if (!rateLimitKontrol(ip)) {
-    return {
-      statusCode: 429,
-      headers,
-      body: JSON.stringify({ error: 'Çok fazla istek gönderildi. Lütfen bir süre bekleyip tekrar deneyin.' }),
-    };
   }
 
   // Body parse
@@ -543,6 +522,17 @@ exports.handler = async (event) => {
   if (!mesaj || typeof mesaj !== 'string' || mesaj.trim().length === 0) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'Mesaj boş olamaz.' }) };
   }
+  if (mesaj.length > MAKS_MESAJ) {
+    return { statusCode: 400, headers, body: JSON.stringify({ error: 'Mesaj çok uzun. Lütfen kısaltın.' }) };
+  }
+
+  const dolanSinir = await sinirKontrol(event);
+  if (dolanSinir) {
+    const error = dolanSinir === 'gun'
+      ? 'Asistanımız bugün çok yoğun. Lütfen yarın tekrar deneyin.'
+      : 'Çok fazla istek gönderildi. Lütfen bir süre bekleyip tekrar deneyin.';
+    return { statusCode: 429, headers, body: JSON.stringify({ error }) };
+  }
 
   // ── Konuşma geçmişini temizle ──────────────────────────────
   // Anthropic API kuralı: mesaj dizisi MUTLAKA 'user' rolüyle başlamalı.
@@ -551,6 +541,7 @@ exports.handler = async (event) => {
   temizGecmis = temizGecmis.filter(
     (m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim()
   );
+  temizGecmis = temizGecmis.map((m) => ({ role: m.role, content: m.content.slice(0, MAKS_GECMIS) }));
   while (temizGecmis.length && temizGecmis[0].role !== 'user') {
     temizGecmis.shift();
   }
@@ -721,4 +712,14 @@ Müşteri mesajı: `;
       body: JSON.stringify({ error: mesajMetni }),
     };
   }
+}
+
+export default async (req) => {
+  const { statusCode, headers, body } = await isle({
+    httpMethod: req.method,
+    rawQuery: new URL(req.url).search.slice(1),
+    headers: Object.fromEntries(req.headers),
+    body: await req.text(),
+  });
+  return new Response(body, { status: statusCode, headers });
 };
