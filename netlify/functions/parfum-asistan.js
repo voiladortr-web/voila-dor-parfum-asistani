@@ -1,3 +1,5 @@
+import { yetkiliMi, sinirKontrol } from '../../lib/guvenlik.js';
+
 // ============================================================
 //  Voilà D'or – Parfüm Asistanı  |  Netlify Serverless Function
 //  Bu dosyayı netlify/functions/parfum-asistan.js olarak deploy edin
@@ -479,12 +481,11 @@ function kendiUrunBul(mesaj) {
   return null;
 }
 
-const { yetkiliMi, sinirKontrol } = require('../../lib/guvenlik');
 const MAKS_MESAJ = 500;
 const MAKS_GECMIS = 2000;
 
 // ── Handler ────────────────────────────────────────────────
-exports.handler = async (event) => {
+async function isle(event) {
   // İzin verilen Shopify domain'i — ENV'den alınır
   const izinliOrigin = process.env.SHOPIFY_DOMAIN || '*';
 
@@ -711,4 +712,14 @@ Müşteri mesajı: `;
       body: JSON.stringify({ error: mesajMetni }),
     };
   }
+}
+
+export default async (req) => {
+  const { statusCode, headers, body } = await isle({
+    httpMethod: req.method,
+    rawQuery: new URL(req.url).search.slice(1),
+    headers: Object.fromEntries(req.headers),
+    body: await req.text(),
+  });
+  return new Response(body, { status: statusCode, headers });
 };
