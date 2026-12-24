@@ -1,0 +1,6 @@
+{
+  "name": "voila-dor-parfum-asistani",
+  "private": true,
+  "scripts": { "test": "node --test test/*.test.js" },
+  "dependencies": { "@netlify/blobs": "^8.1.0" }
+}
