@@ -1,8 +1,17 @@
-const test = require('node:test');
-const assert = require('node:assert');
-const crypto = require('crypto');
+import test from 'node:test';
+import assert from 'node:assert';
+import crypto from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { getStore } from '@netlify/blobs';
+import { BlobsServer } from '@netlify/blobs/server';
 process.env.SAATLIK_SINIR = '3'; process.env.GUNLUK_SINIR = '5';
-const g = require('../lib/guvenlik');
+const g = await import('../lib/guvenlik.js');
+const sunucu = new BlobsServer({ directory: mkdtempSync(tmpdir() + '/blob-'), token: 't' });
+const { port } = await sunucu.start();
+const adres = `http://localhost:${port}`;
+const depo = (name) => getStore({ name, siteID: 's', token: 't', edgeURL: adres, uncachedEdgeURL: adres, consistency: 'strong' });
+test.after(() => sunucu.stop());
 const SIR = 'test-sirri';
 const imzala = (o, sir = SIR) => {
   const p = new URLSearchParams(o);
@@ -34,26 +43,45 @@ test('yetki: başka mağaza ret, eski anahtar yalnız geçişte', () => {
   assert.equal(g.yetkiliMi(eski, {}), false);
   assert.equal(g.yetkiliMi({ rawQuery: '', headers: {} }, {}), false);
 });
-test('saatlik ve günlük sınır', async () => {
-  const m = new Map(); const d = { get: async (k) => m.get(k), set: async (k, v) => m.set(k, v) };
-  const e = (ip) => ({ headers: { 'x-forwarded-for': ip } });
+const e = (ip) => ({ headers: { 'x-forwarded-for': ip } });
+test('saatlik ve günlük sınır (gerçek depolama kütüphanesi)', async () => {
+  const d = depo('a');
   for (let i = 0; i < 3; i++) assert.equal(await g.sinirKontrol(e('1.1.1.1'), d), null);
   assert.equal(await g.sinirKontrol(e('1.1.1.1'), d), 'saat');
   assert.equal(await g.sinirKontrol(e('2.2.2.2'), d), null);
   assert.equal(await g.sinirKontrol(e('2.2.2.2'), d), null);
   assert.equal(await g.sinirKontrol(e('3.3.3.3'), d), 'gun');
 });
-test('sayaç bozulursa asistan durmaz', async () => {
-  const d = { get: async () => { throw new Error('x'); }, set: async () => {} };
-  assert.equal(await g.sinirKontrol({ headers: { 'x-forwarded-for': '9.9.9.9' } }, d), null);
+test('aynı anda gelen istekler sınırı aşamaz', async () => {
+  // Yerel deneme sunucusu koşullu yazmayı atomik yapmıyor; canlıdaki gibi atomik depo.
+  const m = new Map(); let sira = 0;
+  const bekle = () => new Promise((r) => setTimeout(r, Math.random() * 10));
+  const d = {
+    getWithMetadata: async (k) => { await bekle(); const v = m.get(k); return v ? { ...v } : null; },
+    set: async (k, data, o) => {
+      await bekle();
+      if ((m.get(k)?.etag) !== o.onlyIfMatch) return { modified: false };
+      m.set(k, { data, etag: String(++sira) });
+      return { modified: true };
+    },
+  };
+  const r = await Promise.all(Array.from({ length: 12 }, () => g.sinirKontrol(e('4.4.4.4'), d)));
+  assert.equal(r.filter((x) => x === null).length, 3);
+});
+test('sayaç bozulursa asistan durmaz ama yedek sınır çalışır', async () => {
+  const d = { getWithMetadata: async () => { throw new Error('x'); } };
+  for (let i = 0; i < 3; i++) assert.equal(await g.sinirKontrol(e('9.9.9.9'), d), null);
+  assert.equal(await g.sinirKontrol(e('9.9.9.9'), d), 'saat');
 });
 test('uçtan uca: yetkisiz 401, uzun mesaj 400, imzalı istek 200', async () => {
   process.env.SHOPIFY_APP_SECRET = SIR; process.env.ANTHROPIC_API_KEY = 'x'; delete process.env.API_SECRET;
-  const { handler } = require('../netlify/functions/parfum-asistan');
-  const ist = (q, mesaj) => handler({ httpMethod: 'POST', rawQuery: q, headers: { 'x-forwarded-for': '7.7.7.7' }, body: JSON.stringify({ mesaj }) });
-  assert.equal((await ist('', 'merhaba')).statusCode, 401);
-  assert.equal((await ist(imzala(taban()), 'a'.repeat(501))).statusCode, 400);
+  const { default: fn } = await import('../netlify/functions/parfum-asistan.js');
+  const ist = (q, mesaj) => fn(new Request('https://x.test/f/?' + q, { method: 'POST', headers: { 'x-forwarded-for': '7.7.7.7' }, body: JSON.stringify({ mesaj }) }));
+  assert.equal((await ist('', 'merhaba')).status, 401);
+  assert.equal((await ist(imzala(taban()), 'a'.repeat(501))).status, 400);
+  const asil = global.fetch;
   global.fetch = async () => ({ ok: true, json: async () => ({ content: [{ type: 'text', text: 'Merhaba' }] }) });
   const r = await ist(imzala(taban()), 'KHAMSİN');
-  assert.equal(r.statusCode, 200); assert.equal(JSON.parse(r.body).yanit, 'Merhaba');
+  global.fetch = asil;
+  assert.equal(r.status, 200); assert.equal((await r.json()).yanit, 'Merhaba');
 });
