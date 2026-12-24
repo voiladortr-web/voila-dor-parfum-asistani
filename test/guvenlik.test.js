@@ -34,12 +34,12 @@ test('geçerli imza kabul, bozuk/eski/yanlış sır ret', () => {
   assert.equal(g.shopifyImzasiGecerliMi('', SIR), false);
   assert.equal(g.shopifyImzasiGecerliMi(imzala(taban(), ''), ''), false);
 });
-test('yetki: başka mağaza ret, eski anahtar yalnız geçişte', () => {
+test('yetki: başka mağaza ret, eski anahtar artık geçersiz', () => {
   const ev = { rawQuery: imzala(taban()), headers: {} };
   assert.equal(g.yetkiliMi(ev, { SHOPIFY_APP_SECRET: SIR, SHOPIFY_SHOP: 'm.myshopify.com' }), true);
   assert.equal(g.yetkiliMi(ev, { SHOPIFY_APP_SECRET: SIR, SHOPIFY_SHOP: 'n.myshopify.com' }), false);
   const eski = { rawQuery: '', headers: { 'x-api-secret': 'eski' } };
-  assert.equal(g.yetkiliMi(eski, { API_SECRET: 'eski' }), true);
+  assert.equal(g.yetkiliMi(eski, { API_SECRET: 'eski', SHOPIFY_APP_SECRET: SIR }), false);
   assert.equal(g.yetkiliMi(eski, {}), false);
   assert.equal(g.yetkiliMi({ rawQuery: '', headers: {} }, {}), false);
 });
