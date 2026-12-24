@@ -492,7 +492,7 @@ async function isle(event) {
   const headers = {
     'Access-Control-Allow-Origin': izinliOrigin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Api-Secret',
+    'Access-Control-Allow-Headers': 'Content-Type',
     'Content-Type': 'application/json',
   };
 
